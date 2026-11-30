@@ -963,12 +963,17 @@ public:
             case Drag::trimStart:
             {
                 double ns = juce::jlimit (0.0, endB - 1.0 / 16, vs.snapBeat (beat, free));
-                const auto newStart = vs.beatsToTime (ns);
-                const auto delta = newStart - origStart;
-                if (origOffset + delta < 0s) break;              // can't reveal before the source start
-                c->setStart (newStart, false, false);
-                c->setOffset (origOffset + delta);
-                c->setLength (origEnd - newStart, false);
+                auto newStart = vs.beatsToTime (ns);
+                auto newOffset = origOffset + (newStart - origStart);
+                if (newOffset.inSeconds() < 1.0e-4)
+                {   // can't reveal before the clip's content starts: stop exactly at the start instead of
+                    // freezing wherever the last mouse move left it (that hid the beginning of the clip)
+                    newStart = origStart - origOffset;
+                    newOffset = te::TimeDuration();
+                    if (newStart < te::TimePosition()) { newOffset = te::TimePosition() - newStart; newStart = te::TimePosition(); }
+                }
+                // set start, end and offset together so the notes / audio stay exactly where they are
+                c->setPosition ({ te::TimeRange (newStart, origEnd), newOffset });
                 break;
             }
             case Drag::trimEnd:
@@ -980,7 +985,8 @@ public:
                     const double maxLen = ac->getSourceLength().inSeconds() / ac->getSpeedRatio() - origOffset.inSeconds();
                     newLen = te::TimeDuration::fromSeconds (std::min (newLen.inSeconds(), maxLen));
                 }
-                c->setLength (newLen, false);
+                // keep the original offset: the content must not slide when the end moves
+                c->setPosition ({ te::TimeRange (origStart, origStart + newLen), origOffset });
                 break;
             }
             case Drag::fadeIn: case Drag::fadeOut:
@@ -1451,7 +1457,7 @@ void ArrangeView::duplicateSelectedClip()
     {
         const auto len = c->getPosition().getLength();
         nc->setStart (c->getPosition().getEnd(), false, true);
-        nc->setLength (len, false);
+        nc->setLength (len, true);
         vs.selectClip (nc);
     }
     repaint();
