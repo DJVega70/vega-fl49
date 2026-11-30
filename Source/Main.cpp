@@ -195,6 +195,7 @@ public:
         addAndMakeVisible (fl49Panel);
         fl49.getSelectedTrack = [this] { return vs.getSelectedTrack(); };
         fl49.getBankStart = [this] { return hub.surface.bankStart; };
+        pianoRoll.getKey = [this] { return fl49.keySettings(); };
         hub.surface.macroParam = [this] (int k) { return fl49.macroParam (k); };
         hub.surface.onKnobTouched = [this] (int k) { fl49Panel.knobTouched (k); strip.knobTouched (k); };
         addChildComponent (strip);
