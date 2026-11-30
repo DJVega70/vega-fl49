@@ -3,6 +3,69 @@
 
 /** Side panel listing every plugin (Vega Productions, instruments, effects, built-in) with search,
     a background scanner, custom folders, and double-click / drag-to-track to load. */
+/** Tests each plug-in in a separate helper process (VEGA FL49 started with --vega-scan), the way FL Studio does,
+    so a plug-in that crashes while it is being tested only takes the helper down, never the DAW.
+    A plug-in whose test crashes or hangs is put on the blacklist (Plug-ins > ... > Rescan everything clears it). */
+class OutOfProcessScanner final : public juce::KnownPluginList::CustomScanner
+{
+public:
+    juce::StringArray crashed;            // files whose test crashed / hung during this scan (read by the browser)
+
+    bool findPluginTypesFor (juce::AudioPluginFormat& format, juce::OwnedArray<juce::PluginDescription>& result, const juce::String& fileOrIdentifier) override
+    {
+        const auto out = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("vega-scan", ".xml");
+        juce::ChildProcess child;
+        const juce::StringArray args { juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName(),
+                                       "--vega-scan", format.getName(), fileOrIdentifier, out.getFullPathName() };
+        if (! child.start (args, 0)) return inProcessFallback (format, result, fileOrIdentifier);
+        // keep the UI breathing while we wait (up to 45 s for slow installers / copy-protection checks)
+        const auto t0 = juce::Time::getMillisecondCounter();
+        while (child.isRunning() && juce::Time::getMillisecondCounter() - t0 < 45000 && ! shouldExit())
+            juce::Thread::sleep (15);
+        if (child.isRunning()) child.kill();
+        std::unique_ptr<juce::XmlElement> xml (juce::XmlDocument::parse (out));
+        out.deleteFile();
+        if (xml == nullptr || ! xml->hasTagName ("VEGASCAN"))
+        {
+            crashed.addIfNotAlreadyThere (fileOrIdentifier);
+            return false;
+        }
+        for (auto* e : xml->getChildIterator())
+        {
+            auto d = std::make_unique<juce::PluginDescription>();
+            if (d->loadFromXml (*e)) result.add (d.release());
+        }
+        return xml->getBoolAttribute ("ok", true);
+    }
+
+    /** the helper process: test one plug-in file, write what it contains, leave at once (a misbehaving
+        plug-in's leftover threads can't hurt anyone after that) */
+    static int runHelper (const juce::StringArray& args)
+    {
+        const int i = args.indexOf ("--vega-scan");
+        if (i < 0 || args.size() < i + 4) return 2;
+        const juce::String formatName = args[i + 1], file = args[i + 2];
+        const juce::File out (args[i + 3]);
+        juce::AudioPluginFormatManager fm;
+        juce::addDefaultFormatsToManager (fm);
+        juce::OwnedArray<juce::PluginDescription> found;
+        for (auto* f : fm.getFormats())
+            if (f->getName() == formatName) f->findAllTypesForFile (found, file);
+        juce::XmlElement root ("VEGASCAN");
+        root.setAttribute ("ok", ! found.isEmpty());
+        for (auto* d : found) root.addChildElement (d->createXml().release());
+        root.writeTo (out);
+        return 0;
+    }
+
+private:
+    static bool inProcessFallback (juce::AudioPluginFormat& format, juce::OwnedArray<juce::PluginDescription>& result, const juce::String& file)
+    {
+        format.findAllTypesForFile (result, file);
+        return ! result.isEmpty();
+    }
+};
+
 class PluginBrowser : public juce::Component, private juce::ListBoxModel, private juce::Timer, private juce::ChangeListener
 {
 public:
@@ -58,6 +121,13 @@ public:
     void startScan (bool quiet)
     {
         if (scanning) return;
+        if (oop == nullptr)
+        {
+            auto sc = std::make_unique<OutOfProcessScanner>();
+            oop = sc.get();
+            pm.knownPluginList.setCustomScanner (std::move (sc));
+        }
+        oop->crashed.clear();
         scanning = true; quietScan = quiet; formatIndex = -1; filesDone = 0; failed.clear(); before = pm.knownPluginList.getNumTypes();
         scanBtn.setButtonText ("STOP");
         nextFormat();
@@ -258,6 +328,8 @@ private:
     void finishScan()
     {
         stopTimer(); scanning = false; scanBtn.setButtonText ("SCAN"); progress = 0;
+        // plug-ins whose test crashed or hung: blacklisted, so they aren't tested (or offered) again
+        if (oop != nullptr) for (auto& f : oop->crashed) { pm.knownPluginList.addToBlacklist (f); failed.addIfNotAlreadyThere (f); }
         const int added = pm.knownPluginList.getNumTypes() - before;
         rebuildItems();
         if (! quietScan || added > 0)
@@ -334,6 +406,7 @@ private:
     juce::ListBox list { "plugins" };
     std::vector<Item> items;
     std::unique_ptr<juce::PluginDirectoryScanner> scanner;
+    OutOfProcessScanner* oop = nullptr;      // owned by the known-plugin list
     std::unique_ptr<juce::FileChooser> chooser;
     juce::StringArray failed; juce::String formatName;
     bool scanning = false, quietScan = false; int formatIndex = -1, filesDone = 0, before = 0; double progress = 0;

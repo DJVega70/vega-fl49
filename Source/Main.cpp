@@ -1223,10 +1223,16 @@ class VegaDawApp : public juce::JUCEApplication
 public:
     const juce::String getApplicationName() override { return VEGA_APP_NAME; }
     const juce::String getApplicationVersion() override { return JUCE_APPLICATION_VERSION_STRING; }
-    bool moreThanOneInstanceAllowed() override { return false; }
+    // the plug-in test helper (--vega-scan) runs next to the open DAW
+    bool moreThanOneInstanceAllowed() override { return getCommandLineParameterArray().contains ("--vega-scan"); }
 
     void initialise (const juce::String& commandLine) override
     {
+        if (getCommandLineParameterArray().contains ("--vega-scan"))
+        {
+            const int r = OutOfProcessScanner::runHelper (getCommandLineParameterArray());
+            std::_Exit (r);      // leave straight away: no plug-in clean-up for a broken plug-in to crash in
+        }
         vegawin::makeGenericEditor = [] (te::Plugin& p) -> std::unique_ptr<te::Plugin::EditorComponent> { return std::make_unique<dawui::GenericEditor> (p); };
         engine = std::make_unique<te::Engine> (getApplicationName(), std::make_unique<vegawin::ExtendedUIBehaviour>(), nullptr);
         window = std::make_unique<Window> (*engine);
