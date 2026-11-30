@@ -174,7 +174,14 @@ private:
             const float gr = p->grComp.exchange (0.0f), gg = p->grGate.exchange (0.0f);
             grC = std::max (gr, grC - 1.0f); grG = std::max (gg, grG - 1.5f);
         }
-        canvas.repaint();
+        // only redraw what moved: the meters, the gain-reduction ladders and the fader readout
+        // (repainting the whole console 30 times a second also redrew every knob on it)
+        const auto q = [] (float db) { return (int) std::floor (juce::jmax (-72.0f, db) * 2.0f); };
+        const int meterSig = q (lvlOut[0]) * 7 + q (lvlOut[1]) * 131 + q (peakHoldOut[0]) * 1031 + q (peakHoldOut[1]) * 7919 + q (lvlIn[0]) * 15013 + q (lvlIn[1]) * 30011;
+        if (meterSig != lastMeterSig) { lastMeterSig = meterSig; canvas.repaint (176, 50, 112, 276); }
+        const int grSig = (int) grC * 100 + (int) grG;
+        if (grSig != lastGrSig) { lastGrSig = grSig; canvas.repaint (388, 264, 38, 92); }
+        if (std::abs (fader.getValue() - lastFaderDb) > 0.04) { lastFaderDb = fader.getValue(); canvas.repaint (170, 802, 120, 24); }
     }
 
     // ---- drawing
@@ -194,6 +201,9 @@ private:
     void paintCanvas (juce::Graphics& g)
     {
         using namespace console;
+        // skip the text-heavy parts that lie outside the area being redrawn (the meters update 30x a second)
+        const auto clip = g.getClipBounds();
+        const auto need = [&clip] (int x, int y, int w, int h) { return clip.intersects (juce::Rectangle<int> (x, y, w, h)); };
         // side panels
         for (auto x : { 0, 310 })
         {
@@ -210,6 +220,8 @@ private:
         g.drawText ("Master Strip", 190, 10, 116, 22, juce::Justification::centredLeft);
 
         // ---- EQ column labels
+        if (need (0, 0, 150, CH))
+        {
         g.setColour (line);
         for (int y : { 136, 280, 474, 652 }) g.fillRect (12, y, 126, 2);
         label (g, "LP", 86, 26, 40); label (g, "HP", 32, 92, 40);
@@ -223,7 +235,10 @@ private:
         label (g, "LF", 106, 742, 40); ends (g, kb (M::lfFreq), "40", "600", "Hz"); ends (g, kb (M::lfGain), "-", "+", "dB");
         g.setFont (VegaFonts::ui (9.0f, true)); g.setColour (inkDim); g.drawText ("BELL", 76, 784, 28, 14, juce::Justification::centredRight);
 
+        }
         // ---- meters
+        if (need (150, 44, 160, 300))
+        {
         auto meter = [&] (juce::Rectangle<int> r, float lvl, float hold)
         {
             g.setColour (juce::Colour (0xff141414)); g.fillRoundedRectangle (r.toFloat(), 3.0f);
@@ -245,6 +260,9 @@ private:
             const float y = mTop + mH - 2 - (60.0f - db) / 66.0f * (mH - 4);
             g.drawText (juce::String (db), 154, (int) y - 6, 24, 12, juce::Justification::centredRight);
         }
+        }
+        if (need (150, 340, 160, CH - 340))
+        {
         g.setColour (ink); g.setFont (VegaFonts::ui (11.0f, true));
         g.drawText ("INPUT", 160, 404, 74, 14, juce::Justification::centred); g.drawText ("OUTPUT", 228, 404, 74, 14, juce::Justification::centred);
         // 7-segment-style display
@@ -266,7 +284,9 @@ private:
         g.drawText ("Vega Productions", 150, 836, 160, 14, juce::Justification::centred);
         g.setFont (VegaFonts::ui (9.5f)); g.drawText ("MASTER SECTION", 150, 852, 160, 12, juce::Justification::centred);
 
+        }
         // ---- dynamics column
+        if (! need (310, 0, 150, CH)) return;
         label (g, "DYNAMICS", 322, 22, 96, 15.0f);
         g.setFont (VegaFonts::ui (10.0f, true)); g.setColour (inkDim);
         g.drawText ("FAST ATTACK", 322, 56, 94, 16, juce::Justification::centredRight); g.drawText ("PEAK", 322, 86, 94, 16, juce::Justification::centredRight);
@@ -313,4 +333,5 @@ private:
     console::Lamp power;
     xl::Fader fader;
     float lvlIn[2] { -100, -100 }, lvlOut[2] { -100, -100 }, peakHoldOut[2] { -100, -100 }, grC = 0, grG = 0;
+    int lastMeterSig = 1, lastGrSig = -1; double lastFaderDb = 1.0e9;
 };

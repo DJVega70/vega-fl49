@@ -97,6 +97,16 @@ public:
         auto body = getLocalBounds().toFloat().reduced (4, 2);
         g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2c2d31), 0, body.getY(), juce::Colour (0xff1f2023), 0, body.getBottom(), false));
         g.fillRoundedRectangle (body, 8.0f);
+        {   // fast path: just one meter moved
+            const auto clip = g.getClipBounds();
+            for (int i = 0; i < 9; ++i)
+                if (meterRect (i).expanded (2.0f).getSmallestIntegerContainer().contains (clip))
+                {
+                    if (faderVolume (i) != nullptr) fl49ui::drawMeter (g, meterRect (i), i == 8 ? masterLevel : meters[(size_t) i].level);
+                    else { g.beginTransparencyLayer (0.35f); fl49ui::drawMeter (g, meterRect (i), -100.0f); g.endTransparencyLayer(); }
+                    return;
+                }
+        }
         g.setColour (juce::Colour (0xff3b3c41)); g.drawRoundedRectangle (body.reduced (0.5f), 8.0f, 1.0f);
         const auto now = juce::Time::getMillisecondCounter();
         const bool blink = (now / 250) % 2 == 0;
@@ -235,8 +245,39 @@ private:
             }
             masterLevel = ballistics (masterLevel, std::max (masterClient.getAndClearAudioLevel (0).dB, masterClient.getAndClearAudioLevel (1).dB));
         }
-        repaint();
+        // repaint only what changed: the meters on their own, everything else when its look changes
+        // (a full repaint 24x a second was a big part of the GUI feeling sluggish)
+        for (int i = 0; i < 9; ++i)
+        {
+            const int q = (int) std::floor (juce::jmax (-72.0f, i == 8 ? masterLevel : meters[(size_t) i].level) * 2.0f);
+            if (q != meterSig[(size_t) i]) { meterSig[(size_t) i] = q; repaint (meterRect (i).expanded (2.0f).getSmallestIntegerContainer()); }
+        }
+        const auto now = juce::Time::getMillisecondCounter();
+        const bool blink = (now / 250) % 2 == 0;
+        juce::String sig;
+        sig << hui.bankStart << "|" << buttonMode << "|" << (int) fl.padMode() << "|" << (int) hui.encMode << "|" << (int) fl.isConnected() << (int) hub.isConnected()
+            << "|" << vs.selectedTrack.toString() << "|" << juce::roundToInt (pitchValue * 500) << "|" << juce::roundToInt (modValue * 500) << "|" << (int) fl.isTeaching() << fl.teachStep();
+        for (int i = 0; i < 9; ++i)
+        {
+            if (auto* vp = faderVolume (i)) sig << juce::roundToInt (vp->getVolumeDb() * 10.0f); else sig << "-";
+            if (auto* t = i < 8 ? hui.trackForStrip (i) : nullptr)
+                sig << t->getName() << (int) t->isMuted (false) << (int) t->isSolo (false) << (int) dawui::isArmed (*t) << (juce::int64) DawSession::trackColour (*t).getARGB();
+            sig << ";";
+        }
+        for (int i = 0; i < 8; ++i)
+        {
+            auto* p = fl49ui::knobParam (i, fl, hui, vs.session);
+            sig << (p != nullptr ? juce::roundToInt (p->getCurrentNormalisedValue() * 2000.0f) : -1) << fl49ui::knobValue (p, hui)
+                << fl49ui::knobName (i, fl, hui, vs.session) << (int) (now - touched[(size_t) i] < 600) << ";";
+        }
+        for (int i = 0; i < 16; ++i)
+        {
+            const auto look = fl49ui::padLook (i, fl, hui, vs.session, blink);
+            sig << (juce::int64) look.colour.getARGB() << look.label << (int) look.lit << (int) look.hasContent << (int) (now - fl.padHitTime[(size_t) i] < 160) << ";";
+        }
+        if (sig != lastSig) { lastSig = sig; repaint(); }
     }
+    std::array<int, 9> meterSig {}; juce::String lastSig;
     static float ballistics (float cur, float db) { return db > cur ? db : std::max (db, cur - 1.2f); }
 
     void bank (int dir)

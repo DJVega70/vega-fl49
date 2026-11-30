@@ -38,5 +38,5 @@ private:
     juce::Viewport viewport; juce::Component content;
     juce::OwnedArray<Strip> strips; std::unique_ptr<MasterSection> master;
     std::unique_ptr<ControlPanel> panel;
-    juce::String lastLayout; te::Edit* lastEdit = nullptr;
+    juce::String lastLayout; te::Edit* lastEdit = nullptr; int layoutTicks = 100;
 };

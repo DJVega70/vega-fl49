@@ -417,8 +417,15 @@ public:
         vu += (target - vu) * (target > vu ? 0.5f : 0.3f);
         const bool sel = track != nullptr && vs.selectedTrack == track->itemID;
         if (sel != wasSelected) { wasSelected = sel; fader.lit = sel; fader.repaint(); repaint(); }
-        repaint (meterArea.expanded (2)); repaint (vuArea);
+        // redraw the meters / VU only when they visibly moved: 12+ strips redrawing 40x a second,
+        // even in silence, was what made the mixer feel sluggish
+        const auto q = [] (float db) { return (int) std::floor (juce::jmax (-72.0f, db) * 2.0f); };
+        const int meterSig = q (level[0]) * 7 + q (level[1]) * 1031 + q (hold[0]) * 15013 + q (hold[1]) * 30011;
+        if (meterSig != lastMeterSig) { lastMeterSig = meterSig; repaint (meterArea.expanded (2)); }
+        const int vuSig = (int) std::round (vu * 8.0f);
+        if (vuSig != lastVuSig) { lastVuSig = vuSig; repaint (vuArea); }
     }
+    int lastMeterSig = 1, lastVuSig = 1 << 20;
     void paint (juce::Graphics& g) override
     {
         using namespace mixlayout;
@@ -429,8 +436,26 @@ public:
         g.fillRect (r);
         g.setColour (VegaColours::line); g.drawVerticalLine (getWidth() - 1, 0, (float) getHeight());
         if (sel) { g.setColour (VegaColours::accent.withAlpha (0.04f)); g.fillRect (r); }
+        const auto clip = g.getClipBounds();
+        const bool meterOnly = ! meterArea.isEmpty() && meterArea.expanded (2).contains (clip);
+        if (meterOnly)
+        {   // fast path for the 40 Hz meter redraw: skip all the text
+            if (sel)
+            {
+                auto box = fader.getBounds().getUnion (meterArea).expanded (3, 0).toFloat();
+                g.setColour (VegaColours::accent.withAlpha (0.10f)); g.fillRoundedRectangle (box.expanded (3.0f), 4.0f);
+                g.setColour (VegaColours::accent.withAlpha (0.25f)); g.drawRoundedRectangle (box.expanded (1.5f), 3.5f, 3.0f);
+                g.setColour (VegaColours::accent); g.drawRoundedRectangle (box, 3.0f, 1.4f);
+            }
+            auto mr = meterArea.toFloat();
+            const float cw = (mr.getWidth() - 2.0f) * 0.5f;
+            vegapaint::ledColumn (g, mr.withWidth (cw), level[0], hold[0]);
+            vegapaint::ledColumn (g, mr.withWidth (cw).translated (cw + 2.0f, 0), level[1], hold[1]);
+            return;
+        }
+        const bool vuOnly = ! vuArea.isEmpty() && vuArea.contains (clip);
         // section titles
-        for (auto& t : titles) vegapaint::sectionTitle (g, t.r, t.text);
+        if (! vuOnly) for (auto& t : titles) if (clip.intersects (t.r)) vegapaint::sectionTitle (g, t.r, t.text);
         // VU (black screen, cyan needle)
         if (! vuArea.isEmpty())
         {
@@ -453,6 +478,7 @@ public:
             g.drawLine (pivot.x + std::sin (a) * 12.0f, pivot.y - std::cos (a) * 12.0f, pivot.x + std::sin (a) * (rad - 3), pivot.y - std::cos (a) * (rad - 3), 1.5f);
             g.restoreState();
         }
+        if (vuOnly) return;
         // knob captions + values
         static const char* labels[] { "HI", "MID", "LO", "FILTER" };
         for (int i = 0; i < 4; ++i)
@@ -2273,10 +2299,14 @@ void MixerView::selectNeighbour (int dir)
 void MixerView::timerCallback()
 {
     if (! isShowing() || master == nullptr) { if (master == nullptr && isShowing()) rebuild(); return; }
-    juce::String layout;
-    for (auto* t : vs.session.getTracks (true)) layout << t->itemID.toString() << ",";
-    for (auto* s : strips) layout << s->layoutKey();
-    if (layout != lastLayout) { lastLayout = layout; rebuild(); }
+    if (++layoutTicks >= 8)
+    {   // track / plug-in changes: checked 5x a second, not every frame
+        layoutTicks = 0;
+        juce::String layout;
+        for (auto* t : vs.session.getTracks (true)) layout << t->itemID.toString() << ",";
+        for (auto* s : strips) layout << s->layoutKey();
+        if (layout != lastLayout) { lastLayout = layout; rebuild(); }
+    }
     for (auto* s : strips) s->refresh();
 }
 

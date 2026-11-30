@@ -30,14 +30,22 @@ private:
     void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override { triggerRebuild(); }
     void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override { triggerRebuild(); }
     void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override { triggerRebuild(); }
-    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override { needsRepaint = true; }
-    void triggerRebuild() { needsRebuild = true; }
+    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override { needsRepaint = true; lanesDirty = true; }
+    void triggerRebuild() { needsRebuild = true; lanesDirty = true; }
     ViewState& vs;
     std::unique_ptr<Ruler> ruler; std::unique_ptr<Lanes> lanes;
     juce::OwnedArray<TrackHeader> headers;
     juce::ScrollBar hbar { false }, vbar { true };
     juce::ValueTree watched;
-    bool needsRebuild = false, needsRepaint = false;
+    bool needsRebuild = false, needsRepaint = false, lanesDirty = true;
+    /** The playhead line sits on top of the clip lanes as its own little component, so it can move
+        every frame while the lanes (waveforms, notes) are drawn from a cached image. */
+    struct PlayheadLine : juce::Component
+    {
+        PlayheadLine() { setInterceptsMouseClicks (false, false); }
+        void paint (juce::Graphics& g) override { g.setColour (VegaColours::gold); g.fillRect (1.0f, 0.0f, 1.5f, (float) getHeight()); }
+    } playheadLine;
+    juce::String lanesSig;
     friend class Lanes; friend class Ruler;
 public:
     static constexpr int autoLaneH = 76, takeLaneH = 34;

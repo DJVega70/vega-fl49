@@ -258,8 +258,48 @@ private:
             if (! scaleBox.isPopupActive()) scaleBox.setSelectedId (s.scale + 1, juce::dontSendNotification);
             for (int i = 0; i < 3; ++i) keyMode[i].setToggleState ((int) s.keys == i, juce::dontSendNotification);
             for (int i = 0; i < 5; ++i) chordMode[i].setToggleState ((int) s.chord == i, juce::dontSendNotification);
-            repaint();
+            // repaint only the parts whose look changed (a full repaint 15x a second redrew every knob, pad and fader)
+            {
+                juce::String sig;
+                sig << (int) fl.isConnected() << (int) owner.hub.isConnected() << "|" << hui.bankStart << "|" << (int) hui.encMode << "|" << (int) fl.padMode()
+                    << (int) fl.isTeaching() << "|" << fl.teachStep() << "|" << fl.sceneOffset;
+                if (auto* t = owner.vs.getSelectedTrack()) sig << t->getName();
+                if (auto* pl = fl.macroPlugin()) sig << "|" << pl->getName();
+                if (sig != lastSig) { lastSig = sig; repaint(); }
+            }
+            const auto now = juce::Time::getMillisecondCounter();
+            for (int i = 0; i < 8; ++i)
+            {
+                auto& k = knobs[(size_t) i];
+                auto* prm = k.param();
+                juce::String ks;
+                ks << (prm != nullptr ? juce::roundToInt (prm->getCurrentNormalisedValue() * 2000.0f) : -1) << "|" << (int) (now - touched[(size_t) i] < 600)
+                   << (int) k.isMouseOver() << (int) k.isMouseButtonDown();
+                if (prm != nullptr) ks << prm->getParameterName();
+                if (auto* t = hui.trackForStrip (i)) ks << t->getName();
+                if (ks != knobSig[(size_t) i]) { knobSig[(size_t) i] = ks; k.repaint(); }
+            }
+            {
+                const bool blink = (now / 250) % 2 == 0;
+                juce::String ps;
+                for (int i = 0; i < 16; ++i)
+                {
+                    const auto look = fl49ui::padLook (i, fl, hui, owner.vs.session, blink);
+                    ps << (juce::int64) look.colour.getARGB() << look.label << (int) look.lit << (int) look.hasContent << (int) (now - fl.padHitTime[(size_t) i] < 160) << ";";
+                }
+                ps << fl.teachStep();
+                if (ps != padSig) { padSig = ps; pads.repaint(); }
+            }
+            for (int i = 0; i < 9; ++i)
+            {
+                auto& f = faders[(size_t) i];
+                juce::String fs;
+                if (auto* vp = f.volume()) fs << juce::roundToInt (vp->getVolumeDb() * 10.0f); else fs << "none";
+                if (auto* t = f.track()) fs << t->getName() << (int) t->isMuted (false) << (int) t->isSolo (false) << (int) (t->itemID == owner.vs.selectedTrack) << (juce::int64) DawSession::trackColour (*t).getARGB();
+                if (fs != faderSig[(size_t) i]) { faderSig[(size_t) i] = fs; f.repaint(); }
+            }
         }
+        juce::String lastSig, padSig; std::array<juce::String, 8> knobSig; std::array<juce::String, 9> faderSig;
         void applyKey()
         {
             auto s = owner.fl.keySettings();

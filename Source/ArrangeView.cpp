@@ -440,9 +440,7 @@ public:
         }
         // drop hint
         if (dropY >= 0) { g.setColour (VegaColours::accent); g.fillRect (0, dropY, getWidth(), 2); }
-        // playhead
-        const float px = vs.beatToX (vs.timeToBeats (tr.getPosition()), 0);
-        g.setColour (VegaColours::gold); g.fillRect (px - 0.5f, 0.0f, 1.5f, (float) getHeight());
+        // the playhead is drawn by ArrangeView::playheadLine on top
     }
 
     // ---------------------------------------------------------------- warp markers (elastic audio)
@@ -1322,6 +1320,8 @@ ArrangeView::ArrangeView (ViewState& v) : vs (v)
 {
     ruler = std::make_unique<Ruler> (*this); lanes = std::make_unique<Lanes> (*this);
     addAndMakeVisible (*ruler); addAndMakeVisible (*lanes);
+    lanes->setBufferedToImage (true);          // redrawn only when something on it changes
+    addAndMakeVisible (playheadLine);
     addAndMakeVisible (hbar); addAndMakeVisible (vbar);
     hbar.setAutoHide (false); vbar.setAutoHide (false);
     hbar.addListener (this); vbar.addListener (this);
@@ -1388,7 +1388,8 @@ void ArrangeView::resized()
         h->setVisible (y + th > rulerH && y < getHeight());
         y += th;
     }
-    lanes->toFront (false); ruler->toFront (false);
+    lanes->toFront (false); ruler->toFront (false); playheadLine.toFront (false);
+    lanesDirty = true;
 }
 
 void ArrangeView::paint (juce::Graphics& g)
@@ -1412,7 +1413,19 @@ void ArrangeView::timerCallback()
     const double totalBeats = std::max (vs.timeToBeats (vs.session.contentRange().getEnd()) + 64.0, vs.scrollBeats + lanes->getWidth() / vs.pixelsPerBeat);
     hbar.setRangeLimits (0, totalBeats); hbar.setCurrentRange (vs.scrollBeats, lanes->getWidth() / vs.pixelsPerBeat, juce::dontSendNotification);
     if (++tick % 10 == 0 || needsRepaint) { for (auto* h : headers) h->refresh(); needsRepaint = false; }
-    ruler->repaint(); lanes->repaint();
+    ruler->repaint();
+    // the clip lanes only redraw when something changed (the Edit, the view, the mouse is working on them,
+    // or a recording is growing); otherwise they come from the cached image and only the playhead moves
+    juce::String sig;
+    sig << vs.scrollBeats << "|" << vs.pixelsPerBeat << "|" << vs.scrollY << "|" << lanes->getWidth() << "x" << lanes->getHeight()
+        << "|" << vs.selectedClip.toString() << "|" << vs.selectedTrack.toString();
+    if (sig != lanesSig) { lanesSig = sig; lanesDirty = true; }
+    if (lanesDirty || tr.isRecording() || lanes->isMouseOverOrDragging() || tick % 15 == 0) { lanesDirty = false; lanes->repaint(); }
+    const int px = (int) std::floor (vs.beatToX (vs.timeToBeats (tr.getPosition()), 0));
+    const bool show = px >= -1 && px <= lanes->getWidth();
+    if (playheadLine.isVisible() != show) playheadLine.setVisible (show);
+    const juce::Rectangle<int> b (lanes->getX() + px - 1, lanes->getY(), 4, lanes->getHeight());
+    if (show && playheadLine.getBounds() != b) playheadLine.setBounds (b);
 }
 
 void ArrangeView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
